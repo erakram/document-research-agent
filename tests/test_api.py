@@ -1,10 +1,12 @@
+from dataclasses import replace
+
 import groq
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app.agent import AgentReply, Citation
-from app.main import app
+from app.main import RateLimiter, app
 from app.store import DocumentStore
 from tests.conftest import FakeEmbedder
 
@@ -13,7 +15,8 @@ class StubAgent:
     def __init__(self, reply=None, error=None):
         self.reply, self.error = reply, error
 
-    def ask(self, question, history):
+    def ask(self, question, history, visitor=None):
+        self.visitor = visitor
         if self.error:
             raise self.error
         return self.reply
@@ -72,7 +75,7 @@ def test_ask_returns_answer_and_citations(client):
 def test_ask_with_no_documents(client):
     client.app.state.agent = StubAgent(AgentReply("unused"))
     for doc in client.get("/api/documents").json():
-        client.delete(f"/api/documents/{doc['id']}")
+        client.app.state.store.delete_document(doc["id"])  # samples can only be removed directly
     assert client.post("/api/ask", json={"question": "hi"}).status_code == 400
 
 
@@ -86,3 +89,96 @@ def test_rate_limit_maps_to_429(client):
     response = httpx.Response(429, request=httpx.Request("POST", "https://api.groq.com"))
     client.app.state.agent = StubAgent(error=groq.RateLimitError("slow down", response=response, body=None))
     assert client.post("/api/ask", json={"question": "hi"}).status_code == 429
+
+
+def visitor(client):
+    """A second browser on the same app, with its own cookies."""
+    other = TestClient(client.app)
+    other.get("/")
+    return other
+
+
+def upload(client, name="notes.txt", text=b"Parking is free on Fridays."):
+    return client.post("/api/documents", files={"file": (name, text)})
+
+
+def test_visitor_cookie_is_private_and_stable(client):
+    res = client.get("/api/documents")
+    cookie = res.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=lax" in cookie
+    assert "set-cookie" not in client.get("/api/documents").headers  # reused, not replaced
+
+
+def test_invalid_visitor_cookie_is_replaced(client):
+    client.cookies.set("visitor_id", "short")
+    res = client.get("/api/documents")
+    assert "visitor_id=" in res.headers["set-cookie"]
+    assert "visitor_id=short" not in res.headers["set-cookie"]
+
+
+def test_visitors_cannot_list_each_others_uploads(client):
+    other = visitor(client)
+    upload(client, "mine.txt")
+    assert "mine.txt" in {d["name"] for d in client.get("/api/documents").json()}
+    assert "mine.txt" not in {d["name"] for d in other.get("/api/documents").json()}
+
+
+def test_visitors_cannot_delete_each_others_uploads(client):
+    other = visitor(client)
+    doc = upload(client).json()
+    assert other.delete(f"/api/documents/{doc['id']}").status_code == 404
+    assert doc["id"] in {d["id"] for d in client.get("/api/documents").json()}
+
+
+def test_samples_are_flagged_and_cannot_be_deleted(client):
+    samples = client.get("/api/documents").json()
+    assert all(d["sample"] for d in samples)
+    for doc in samples:
+        assert client.delete(f"/api/documents/{doc['id']}").status_code == 404
+    assert len(client.get("/api/documents").json()) == 2
+    assert upload(client).json()["sample"] is False
+
+
+def test_ask_searches_as_the_current_visitor(client):
+    agent = StubAgent(AgentReply("ok"))
+    client.app.state.agent = agent
+    client.post("/api/ask", json={"question": "hi"})
+    assert agent.visitor == client.cookies["visitor_id"]
+
+
+def test_health_does_not_count_uploads(client):
+    upload(client)
+    assert client.get("/api/health").json()["documents"] == 2
+
+
+def test_document_limit_per_visitor(client):
+    client.app.state.settings = replace(client.app.state.settings, max_docs_per_visitor=1)
+    assert upload(client).status_code == 201
+    assert upload(client).status_code == 409
+    assert upload(visitor(client)).status_code == 201
+
+
+def test_upload_rate_limit(client):
+    client.app.state.upload_limiter = RateLimiter(per_key=1, total=10)
+    assert upload(client).status_code == 201
+    assert upload(client).status_code == 429
+    assert upload(visitor(client)).status_code == 201
+
+
+def test_question_rate_limit(client):
+    client.app.state.agent = StubAgent(AgentReply("ok"))
+    client.app.state.question_limiter = RateLimiter(per_key=1, total=10)
+    assert client.post("/api/ask", json={"question": "hi"}).status_code == 200
+    assert client.post("/api/ask", json={"question": "hi"}).status_code == 429
+
+
+def test_total_limit_applies_across_visitors(client):
+    client.app.state.agent = StubAgent(AgentReply("ok"))
+    client.app.state.question_limiter = RateLimiter(per_key=5, total=1)
+    assert client.post("/api/ask", json={"question": "hi"}).status_code == 200
+    assert visitor(client).post("/api/ask", json={"question": "hi"}).status_code == 429
+
+
+def test_rate_limit_window_expires():
+    limiter = RateLimiter(per_key=1, total=10, window=0)
+    assert limiter.allow("a") and limiter.allow("a")

@@ -45,8 +45,9 @@ Answer with [S12] citations ─► keep only citations that were really retrieve
 - **Token efficiency** — passages the LLM has already seen aren't resent. Reasoning models run at low reasoning effort, which keeps latency and free-tier usage down.
 - **Reliability** — timeouts, automatic retries with backoff on rate limits and 5xx errors, a step limit, and handling for model quirks (for example, normalizing `【S1】` citations to `[S1]`).
 - **Safe uploads** — type and size limits, path components stripped from file names, and clear errors for scanned PDFs with no text.
+- **Private documents** — each browser gets a random ID in an HttpOnly cookie. Listing, search, the agent's tools and deletion are all limited to that visitor's uploads plus the read-only sample documents. Uploads are deleted after about an hour, and limits per visitor and across all visitors protect the free tiers. There are no user accounts, so clearing cookies starts a new empty session.
 - **Observability** — request IDs, plus latency for each request, LLM step and search.
-- **Tests** — 36 pytest tests covering ingestion, chunking, hybrid search, citations, the agent loop (with a fake LLM and a fake embedder, so no API key is needed) and the API.
+- **Tests** — 55 pytest tests covering ingestion, chunking, hybrid search, citations, the agent loop (with a fake LLM and a fake embedder, so no API key is needed), the API and privacy between visitors.
 
 ## Run it locally
 
@@ -104,7 +105,7 @@ Interactive API docs are at `/docs`.
 2. On [Render](https://render.com), choose **New → Blueprint** and select the repo (it uses `render.yaml` and the `Dockerfile`, which downloads the embedding model at build time).
 3. Enter your `GROQ_API_KEY` when prompted.
 
-The free plan's disk is temporary, so uploaded files are cleared when the service restarts, and the sample documents reload automatically. On Groq's free tier, rapid back-to-back questions can hit the rate limit; the app retries automatically.
+Uploads are deleted after about an hour. The free plan's disk is also temporary, so uploaded files are cleared when the service restarts, and the sample documents reload automatically. On Groq's free tier, rapid back-to-back questions can hit the rate limit; the app retries automatically.
 
 ## Configuration
 
@@ -117,6 +118,10 @@ The free plan's disk is temporary, so uploaded files are cleared when the servic
 | `MAX_UPLOAD_MB` | `10` | Upload size limit |
 | `REQUEST_TIMEOUT` / `MAX_RETRIES` | `30` / `3` | LLM request timeout and retries |
 | `SEED_SAMPLE_DOCS` | `true` | Load `sample_docs/` when the store is empty |
+| `UPLOAD_TTL_MINUTES` | `60` | Delete uploads after this long |
+| `MAX_DOCS_PER_VISITOR` | `5` | Uploads each visitor can keep |
+| `MAX_UPLOADS_PER_HOUR` / `MAX_QUESTIONS_PER_HOUR` | `10` / `20` | Limits per visitor |
+| `TOTAL_UPLOADS_PER_HOUR` / `TOTAL_QUESTIONS_PER_HOUR` | `50` / `200` | Limits across all visitors |
 
 ## Project structure
 

@@ -111,7 +111,7 @@ class DocumentResearchAgent:
         self.max_steps = max_steps
         self.top_k = top_k
 
-    def ask(self, question: str, history: list[dict] | None = None) -> AgentReply:
+    def ask(self, question: str, history: list[dict] | None = None, visitor: str | None = None) -> AgentReply:
         messages = [{"role": "system", "content": SYSTEM_PROMPT}, *(history or []),
                     {"role": "user", "content": question}]
         reply = AgentReply(answer="")
@@ -147,13 +147,14 @@ class DocumentResearchAgent:
                                for tc in msg.tool_calls],
             })
             for tc in msg.tool_calls:
-                args, result = self._run_tool(tc.function.name, tc.function.arguments, retrieved)
+                args, result = self._run_tool(tc.function.name, tc.function.arguments, retrieved, visitor)
                 reply.tool_calls.append({"name": tc.function.name, "arguments": args})
                 messages.append({"role": "tool", "tool_call_id": tc.id, "content": json.dumps(result)})
 
         raise AgentStepLimitError(f"No answer after {self.max_steps} steps.")
 
-    def _run_tool(self, name: str, raw_args: str, retrieved: dict[int, SearchHit]) -> tuple[dict, dict]:
+    def _run_tool(self, name: str, raw_args: str, retrieved: dict[int, SearchHit],
+                  visitor: str | None = None) -> tuple[dict, dict]:
         try:
             args = json.loads(raw_args or "{}")
         except json.JSONDecodeError:
@@ -163,14 +164,14 @@ class DocumentResearchAgent:
 
         if name == "list_documents":
             return args, {"documents": [{"name": d["name"], "pages": d["pages"], "chunks": d["chunks"]}
-                                        for d in self.store.list_documents()]}
+                                        for d in self.store.list_documents(visitor)]}
 
         if name == "search_documents":
             query = args.get("query")
             if not isinstance(query, str) or not query.strip():
                 return args, {"error": "'query' must be a non-empty string."}
             start = time.perf_counter()
-            hits = self.store.search(query.strip(), top_k=self.top_k)
+            hits = self.store.search(query.strip(), top_k=self.top_k, visitor=visitor)
             logger.info("search query=%r hits=%d ms=%.1f", query, len(hits), (time.perf_counter() - start) * 1000)
             if not hits:
                 return args, {"passages": [], "note": "No relevant passages found. Try other keywords."}

@@ -1,9 +1,12 @@
 import io
+import sqlite3
 
 import pytest
 from pypdf import PdfWriter
 
-from app.ingest import IngestError, Page, chunk_pages, extract_pages
+from app.ingest import Chunk, IngestError, Page, chunk_pages, extract_pages
+from app.store import DocumentStore
+from tests.conftest import FakeEmbedder
 
 
 def test_extract_text_file():
@@ -71,3 +74,59 @@ def test_delete_document_removes_its_chunks(filled_store):
 
 def test_empty_store_search(store):
     assert store.search("anything") == []
+
+
+@pytest.fixture
+def owned_store(filled_store):
+    filled_store.add_document("alice.txt", [Chunk(None, "Project zebra launches in March.")], owner="alice")
+    filled_store.add_document("bob.txt", [Chunk(None, "Project walrus launches in June.")], owner="bob")
+    return filled_store
+
+
+def test_search_only_covers_samples_and_own_uploads(owned_store):
+    names = lambda hits: {h.document for h in hits}
+    assert names(owned_store.search("project zebra launches", visitor="alice")) == {"alice.txt"}
+    assert "alice.txt" not in names(owned_store.search("project zebra launches", visitor="bob"))
+    assert owned_store.search("zebra") == []  # no visitor: samples only
+    assert "handbook.md" in names(owned_store.search("meals travel", visitor="alice"))  # samples stay shared
+
+
+def test_vector_search_respects_owners(owned_store):
+    hits = owned_store._vector_search("project zebra launches in march", "bob")
+    allowed = {h.chunk_id for h in owned_store.search("project walrus launches", visitor="bob")}
+    alice = {h.chunk_id for h in owned_store.search("project zebra launches", visitor="alice")}
+    assert allowed - alice and not ({cid for cid, _ in hits} & (alice - allowed))
+
+
+def test_list_documents_by_visitor(owned_store):
+    assert {d["name"] for d in owned_store.list_documents("bob")} == {"handbook.md", "product.pdf", "bob.txt"}
+    assert {d["name"] for d in owned_store.list_documents()} == {"handbook.md", "product.pdf"}
+    assert owned_store.count_uploads("bob") == 1
+
+
+def test_delete_requires_the_owner(owned_store):
+    alice_doc = next(d["id"] for d in owned_store.list_documents("alice") if d["name"] == "alice.txt")
+    sample = next(d["id"] for d in owned_store.list_documents() if d["name"] == "handbook.md")
+    assert not owned_store.delete_document(alice_doc, "bob")
+    assert not owned_store.delete_document(sample, "bob")
+    assert owned_store.delete_document(alice_doc, "alice")
+
+
+def test_expired_uploads_are_deleted_but_samples_stay(owned_store):
+    assert owned_store.delete_expired(max_age_minutes=60) == 0
+    assert owned_store.delete_expired(max_age_minutes=-1) == 2  # everything counts as old
+    assert owned_store.search("zebra", visitor="alice") == []
+    assert len(owned_store.list_documents("alice")) == 2
+
+
+def test_old_database_gets_owner_column(tmp_path):
+    db = tmp_path / "old.db"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE documents (id INTEGER PRIMARY KEY, name TEXT NOT NULL, pages INTEGER, "
+                     "chunks INTEGER NOT NULL, created_at TEXT NOT NULL)")
+        conn.execute("INSERT INTO documents (name, pages, chunks, created_at) "
+                     "VALUES ('private.pdf', 1, 0, '2020-01-01T00:00:00+00:00')")
+    store = DocumentStore(db, FakeEmbedder())
+    assert store.list_documents("anyone") == []  # old uploads must not become shared samples
+    assert store.delete_expired(max_age_minutes=60) == 1
+    assert store.add_document("a.txt", [Chunk(None, "hello")], owner="alice")["sample"] is False

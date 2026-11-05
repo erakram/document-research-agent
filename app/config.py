@@ -22,6 +22,12 @@ class Settings:
     max_agent_steps: int  # max LLM calls per question
     max_upload_mb: float
     seed_sample_docs: bool  # load sample_docs/ on first start so the demo works immediately
+    upload_ttl_minutes: float  # uploads are deleted after this long
+    max_docs_per_visitor: int
+    max_uploads_per_hour: int  # per visitor
+    max_questions_per_hour: int  # per visitor
+    total_uploads_per_hour: int  # across all visitors, since clearing cookies makes a new visitor
+    total_questions_per_hour: int  # across all visitors
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -35,4 +41,10 @@ class Settings:
             max_agent_steps=int(os.getenv("MAX_AGENT_STEPS", "5")),
             max_upload_mb=float(os.getenv("MAX_UPLOAD_MB", "10")),
             seed_sample_docs=os.getenv("SEED_SAMPLE_DOCS", "true").lower() == "true",
+            upload_ttl_minutes=float(os.getenv("UPLOAD_TTL_MINUTES", "60")),
+            max_docs_per_visitor=int(os.getenv("MAX_DOCS_PER_VISITOR", "5")),
+            max_uploads_per_hour=int(os.getenv("MAX_UPLOADS_PER_HOUR", "10")),
+            max_questions_per_hour=int(os.getenv("MAX_QUESTIONS_PER_HOUR", "20")),
+            total_uploads_per_hour=int(os.getenv("TOTAL_UPLOADS_PER_HOUR", "50")),
+            total_questions_per_hour=int(os.getenv("TOTAL_QUESTIONS_PER_HOUR", "200")),
         )

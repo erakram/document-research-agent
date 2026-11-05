@@ -3,6 +3,7 @@ import json
 import pytest
 
 from app.agent import AgentStepLimitError, DocumentResearchAgent
+from app.ingest import Chunk
 from tests.conftest import FakeGroq, llm_message, tool_call
 
 
@@ -139,3 +140,15 @@ def test_step_limit(filled_store):
     agent, _ = make_agent(filled_store, loop, max_steps=2)
     with pytest.raises(AgentStepLimitError):
         agent.ask("q")
+
+
+def test_agent_only_finds_the_visitors_documents(filled_store):
+    filled_store.add_document("secret.txt", [Chunk(None, "The zebra budget is USD 900.")], owner="alice")
+    agent, client = make_agent(filled_store, [
+        llm_message(tool_calls=[tool_call("c1", "search_documents", {"query": "zebra budget"}),
+                                tool_call("c2", "list_documents", {})]),
+        llm_message("I couldn't find this in the documents."),
+    ])
+    agent.ask("What is the zebra budget?", visitor="bob")
+    sent = json.dumps(client.requests[-1]["messages"])
+    assert "USD 900" not in sent and "secret.txt" not in sent
