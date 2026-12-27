@@ -20,6 +20,53 @@
     }
     * { box-sizing: border-box; }
     body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+    .app.with-how { max-width: 1440px; grid-template-columns: 250px minmax(0, 1fr) 380px; }
+    .app:not(.with-how) #how { display: none; }
+    #how { overflow: hidden; display: flex; flex-direction: column; }
+    #how h2 { margin: 0; padding: 14px 14px 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em;
+              color: var(--muted); border-bottom: 1px solid var(--border); }
+    #steps { flex: 1; overflow-y: auto; padding: 12px 14px; font-size: 13px; }
+    #flow-box { display: none; position: relative; padding: 8px 14px 4px; border-bottom: 1px solid var(--border); }
+    #flow-box.on { display: block; }
+    #flow { display: block; width: 100%; max-height: 42dvh; }
+    #replay { position: absolute; top: 6px; right: 10px; background: var(--panel); color: var(--muted); border: 1px solid var(--border);
+              border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+    .edge { fill: none; stroke: var(--border); stroke-width: 2; transition: stroke .3s; }
+    .edge.used { stroke: var(--accent); }
+    .edge.moving { stroke: var(--accent); stroke-dasharray: 6 5; animation: march .5s linear infinite; }
+    @keyframes march { to { stroke-dashoffset: -11; } }
+    .node rect { fill: var(--bot-bg); stroke: var(--border); stroke-width: 1.5; transition: fill .3s, stroke .3s; }
+    .node text { fill: var(--muted); font-size: 12px; text-anchor: middle; transition: fill .3s; }
+    .node text.sub { font-size: 10px; }
+    .node.done rect { stroke: var(--accent); }
+    .node.done text { fill: var(--text); }
+    .node.active rect { fill: var(--chip-bg); stroke: var(--accent); stroke-width: 2.5; }
+    .node.active text { fill: var(--chip-text); font-weight: 600; }
+    .node.active { animation: pulse .9s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+    .node.failed rect { stroke: var(--error); }
+    @keyframes pulse { 50% { transform: scale(1.06); } }
+    .dot { fill: var(--accent); filter: drop-shadow(0 0 4px var(--accent)); }
+    @media (prefers-reduced-motion: reduce) { .edge.moving, .node.active { animation: none; } }
+    .empty { color: var(--muted); }
+    .run { margin-bottom: 18px; }
+    .run > .title { font-weight: 600; margin-bottom: 8px; overflow-wrap: anywhere; }
+    .step { position: relative; padding: 0 0 12px 18px; border-left: 2px solid var(--border); margin-left: 4px;
+            animation: fade-in .35s ease; }
+    .step:last-child { border-left-color: transparent; padding-bottom: 0; }
+    .step::before { content: ""; position: absolute; left: -6px; top: 4px; width: 10px; height: 10px; border-radius: 50%;
+                    background: var(--accent); }
+    .step.failed::before { background: var(--error); }
+    .step .head { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
+    .step .ms { font-weight: 400; color: var(--muted); white-space: nowrap; }
+    .step .body { color: var(--muted); overflow-wrap: anywhere; }
+    .step code { font-size: 12px; color: var(--text); }
+    .step details { margin-top: 4px; }
+    .step summary { cursor: pointer; color: var(--chip-text); }
+    .item { margin: 4px 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; }
+    .item b { color: var(--text); font-weight: 600; }
+    .toggle { float: right; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 999px;
+              padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+    .toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--chip-text); }
     .app { max-width: 1100px; margin: 0 auto; height: 100dvh; padding: 16px; display: grid;
            grid-template-columns: 280px 1fr; grid-template-rows: auto 1fr auto; gap: 12px 16px; }
     .who { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
@@ -48,7 +95,7 @@
     header { grid-column: 1 / -1; }
     header h1 { margin: 0; font-size: 20px; }
     header p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
-    aside, main { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; min-height: 0; }
+    aside, main, #how { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; min-height: 0; }
     aside { padding: 14px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
     aside h2 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
     .doc { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 8px; border: 1px solid var(--border); }
@@ -89,15 +136,22 @@
     form button { background: var(--accent); color: var(--accent-text); border: 0; border-radius: 10px; padding: 0 18px;
                   font: inherit; font-weight: 600; cursor: pointer; }
     button:disabled { opacity: .6; cursor: default; }
+    @media (min-width: 761px) and (max-width: 1100px) {
+      /* Too narrow for three columns: the panel goes under the chat. */
+      .app.with-how { grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: auto 80dvh 60dvh auto; height: auto; }
+      #how { grid-column: 1 / -1; }
+    }
     @media (max-width: 760px) {
-      .app { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr auto; height: auto; min-height: 100dvh; }
+      .app, .app.with-how { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; min-height: 100dvh; }
       main { min-height: 70dvh; }
+      #steps { max-height: 50dvh; }
     }
   </style>
 </head>
 <body>
-  <div class="app">
+  <div class="app with-how">
     <header>
+      <button type="button" class="toggle" id="how-toggle" aria-pressed="true" aria-controls="how">How it works</button>
       <h1><span data-avatar="40"></span> Akram · Document Research Agent</h1>
       <p>Upload PDFs or text files and ask questions. Every answer cites the passages it came from.</p>
     </header>
@@ -123,6 +177,14 @@
         <button type="submit">Ask</button>
       </form>
     </main>
+    <section id="how" aria-label="How it works">
+      <h2>How it works</h2>
+      <div id="flow-box">
+        <button type="button" id="replay">↻ Replay</button>
+        <svg id="flow" viewBox="0 0 320 364" role="img" aria-label="Animated diagram of the current run"></svg>
+      </div>
+      <div id="steps"><p class="empty">Ask a question or upload a file to watch each step: reading, chunking, embedding, tool calls, search and citations.</p></div>
+    </section>
     <footer>
       Built by <a href="https://www.linkedin.com/in/er-mohammad-akram/" target="_blank" rel="noopener">Mohammad Akram</a>
       · <a href="https://github.com/erakram/document-research-agent" target="_blank" rel="noopener">GitHub</a>
@@ -163,23 +225,19 @@
       return div;
     }
 
-    // While waiting for the answer, show what Akram is working on. The steps advance on a timer
-    // (the API returns one response at the end) and stop at the last one.
-    function showStatus(steps) {
+    // While waiting for the answer, show what Akram is working on right now.
+    function showStatus(emoji, text) {
       const bubble = add("bot", "");
       bubble.innerHTML = '<div class="status"><span data-avatar="30"></span><span class="emoji"></span><span class="text"></span><span class="dots"><span></span><span></span><span></span></span></div>';
-      let i = 0;
-      const show = () => {
-        const [emoji, text] = steps[i];
+      const set = (emoji, text) => {
         bubble.querySelector(".emoji").textContent = emoji;
         const label = bubble.querySelector(".text");
         label.textContent = text;
         label.style.animation = "none"; label.offsetWidth; label.style.animation = "";  // replay fade-in
       };
       fillAvatars(bubble);
-      show();
-      const timer = setInterval(() => { if (i < steps.length - 1) { i++; show(); } }, 1800);
-      return { remove() { clearInterval(timer); bubble.remove(); } };
+      set(emoji, text);
+      return { set, remove() { bubble.remove(); } };
     }
 
     function whoLabel(bubble) {
@@ -220,18 +278,305 @@
       }
     }
 
+    // --- "How it works" panel -------------------------------------------------
+
+    const app = document.querySelector(".app"), steps = $("steps");
+    $("how-toggle").onclick = () => {
+      const open = app.classList.toggle("with-how");
+      $("how-toggle").setAttribute("aria-pressed", open);
+    };
+
+    // Everything from documents or the model goes through esc() before it reaches innerHTML.
+    const esc = (v) => escapeHtml(String(v ?? ""));
+    const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const place = (r) => `${esc(r.document)}${r.page ? ", page " + esc(r.page) : ""}`;
+    const items = (list, render) => list.map((x, i) => `<div class="item">${render(x, i)}</div>`).join("");
+    const fold = (label, html) => `<details><summary>${label}</summary>${html}</details>`;
+
+    // The server finishes most stages in milliseconds, too fast to see, so the diagram plays the
+    // real events back one at a time. Each card below keeps the true timing.
+    const svg = $("flow"), flowBox = $("flow-box");
+    const HOP_MS = 550, HOLD_MS = 250;
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+    // id: [x, y, width, label]
+    const DIAGRAMS = {
+      ask: {
+        nodes: { question: [100, 6, 120, "Your question"], model: [100, 66, 120, "Model"], tool: [85, 126, 150, "Tool"],
+                 meaning: [32, 196, 120, "Meaning search"], keyword: [168, 196, 120, "Keyword search"],
+                 merge: [100, 262, 120, "Merge results"], answer: [100, 322, 120, "Answer"] },
+        edges: { "question>model": "M160 42V66", "model>tool": "M160 102V126",
+                 "tool>meaning": "M160 162C160 180 92 178 92 196", "tool>keyword": "M160 162C160 180 228 178 228 196",
+                 "meaning>merge": "M92 232C92 250 160 244 160 262", "keyword>merge": "M228 232C228 250 160 244 160 262",
+                 "merge>model": "M100 280H26Q14 280 14 268V96Q14 84 26 84H100", "tool>model": "M160 126V102",
+                 "model>answer": "M220 84H294Q306 84 306 96V328Q306 340 294 340H220" },
+      },
+      upload: {
+        nodes: { file: [90, 6, 140, "Your file"], read: [90, 80, 140, "Read text"], chunk: [90, 154, 140, "Split into chunks"],
+                 embed: [90, 228, 140, "Embeddings"], save: [90, 302, 140, "Database"] },
+        edges: { "file>read": "M160 42V80", "read>chunk": "M160 116V154", "chunk>embed": "M160 190V228",
+                 "embed>save": "M160 264V302" },
+      },
+    };
+
+    function svgEl(tag, attrs, text) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      if (text !== undefined) el.textContent = text;
+      return el;
+    }
+
+    function draw(kind) {
+      const { nodes, edges } = DIAGRAMS[kind];
+      const layer = svgEl("g", {});
+      svg.replaceChildren(layer);
+      for (const [id, d] of Object.entries(edges)) layer.appendChild(svgEl("path", { class: "edge", d, "data-edge": id }));
+      for (const [id, [x, y, w, label]] of Object.entries(nodes)) {
+        const g = svgEl("g", { class: "node", "data-node": id });
+        g.append(svgEl("rect", { x, y, width: w, height: 36, rx: 10 }),
+                 svgEl("text", { x: x + w / 2, y: y + 22, class: "label" }, label),
+                 svgEl("text", { x: x + w / 2, y: y + 29, class: "sub" }));
+        layer.appendChild(g);
+      }
+      flowBox.classList.add("on");
+      return layer;
+    }
+
+    const node = (layer, id) => layer.querySelector(`[data-node="${id}"]`);
+
+    // Light up one or more boxes; whatever was active before becomes "done".
+    function activate(layer, ...ids) {
+      layer.querySelectorAll(".node.active").forEach((n) => n.classList.replace("active", "done"));
+      ids.forEach((id) => { node(layer, id).classList.remove("done"); node(layer, id).classList.add("active"); });
+    }
+
+    // A second line of small text inside a box, such as the search query or a count.
+    function note(layer, id, text) {
+      const g = node(layer, id), label = g.querySelector(".label"), sub = g.querySelector(".sub");
+      sub.textContent = text.length > 26 ? text.slice(0, 25) + "…" : text;
+      label.setAttribute("y", Number(g.querySelector("rect").getAttribute("y")) + 16);
+    }
+
+    // Send dots along an edge, `count` of them in a row.
+    async function travel(layer, edgeId, count = 1) {
+      const path = layer.querySelector(`[data-edge="${edgeId}"]`);
+      path.classList.add("moving");
+      if (!calm) {
+        const length = path.getTotalLength();
+        const dots = Array.from({ length: count }, () => layer.appendChild(svgEl("circle", { class: "dot", r: 5, opacity: 0 })));
+        const gap = 90, total = HOP_MS + gap * (count - 1), start = performance.now();
+        // A timer rather than requestAnimationFrame, so playback still finishes in a background tab.
+        while (performance.now() - start < total) {
+          dots.forEach((dot, i) => {
+            const t = (performance.now() - start - gap * i) / HOP_MS;
+            const at = path.getPointAtLength(length * Math.min(Math.max(t, 0), 1));
+            dot.setAttribute("cx", at.x); dot.setAttribute("cy", at.y);
+            dot.setAttribute("opacity", t > 0 && t < 1 ? 1 : 0);
+          });
+          await sleep(16);
+        }
+        dots.forEach((dot) => dot.remove());
+      }
+      path.classList.replace("moving", "used");
+    }
+
+    // What the diagram does for one server event.
+    async function animate(e, state) {
+      const g = state.layer;
+      if (e.step === "read") {
+        note(g, "file", `${Math.max(1, Math.round(e.bytes / 1024))} KB`);
+        await travel(g, "file>read"); activate(g, "read"); note(g, "read", plural(e.words, "word"));
+      } else if (e.step === "chunk") {
+        await travel(g, "read>chunk"); activate(g, "chunk"); note(g, "chunk", plural(e.count, "chunk"));
+        state.dots = Math.min(e.count, 6);
+      } else if (e.step === "embed") {
+        await travel(g, "chunk>embed", state.dots); activate(g, "embed"); note(g, "embed", `${e.dims} numbers each`);
+      } else if (e.step === "save") {
+        await travel(g, "embed>save", state.dots); activate(g, "save"); note(g, "save", `${plural(e.count, "chunk")} saved`);
+      } else if (e.step === "think") {
+        // Calls after the first are reached by the return edge, drawn by the event before this one.
+        if (e.number === 1) await travel(g, "question>model");
+        activate(g, "model"); note(g, "model", `call ${e.number}: deciding`);
+      } else if (e.step === "tool") {
+        await travel(g, "model>tool"); activate(g, "tool"); note(g, "tool", e.name);
+        const q = e.arguments.query || "";
+        node(g, "tool").querySelector(".label").textContent = q ? `“${q.length > 20 ? q.slice(0, 19) + "…" : q}”` : "Tool";
+      } else if (e.step === "documents") {
+        await travel(g, "tool>model", 2);
+      } else if (e.step === "search") {
+        await Promise.all([travel(g, "tool>meaning"), travel(g, "tool>keyword")]);
+        activate(g, "meaning", "keyword");
+        note(g, "meaning", `${e.meaning.length} closest`); note(g, "keyword", `${e.keyword.length} by exact words`);
+        await sleep(HOLD_MS * 2);
+        await Promise.all([travel(g, "meaning>merge", Math.min(e.meaning.length, 4)),
+                           e.keyword.length ? travel(g, "keyword>merge", Math.min(e.keyword.length, 4)) : null]);
+        activate(g, "merge"); note(g, "merge", plural(e.results.length, "passage"));
+        await sleep(HOLD_MS);
+        await travel(g, "merge>model", Math.max(1, Math.min(e.results.length, 4)));
+        activate(g, "model");
+      } else if (e.step === "citations") {
+        await travel(g, "model>answer"); activate(g, "answer");
+        note(g, "answer", `${plural(e.kept.length, "citation")}`);
+        await sleep(HOLD_MS);
+        activate(g);
+      } else if (e.step === "failed") {
+        g.querySelectorAll(".node.active").forEach((n) => { n.classList.remove("active"); n.classList.add("failed"); });
+      }
+    }
+
+    let current = null;  // the run the diagram is showing
+
+    async function play(run) {
+      if (run.playing) return;
+      run.playing = true;
+      while (run === current && run.shown < run.events.length) {
+        const e = run.events[run.shown];
+        await animate(e, run.state);
+        if (run !== current) break;  // a newer run took over and has already added this card
+        run.shown++;
+        showEvent(run, e);
+        await sleep(HOLD_MS);
+      }
+      run.playing = false;
+    }
+
+    function showInDiagram(run) {
+      current = run;
+      run.state = { dots: 1, layer: draw(run.kind) };
+      activate(run.state.layer, run.kind === "ask" ? "question" : "file");
+    }
+
+    $("replay").onclick = () => {
+      if (!current) return;
+      const old = current;
+      // A fresh copy of the run, so a playback already in progress stops. Cards are not repeated.
+      const copy = { ...old, playing: false, replaying: true, shown: 0 };
+      old.onReplay(copy);
+      showInDiagram(copy);
+      play(copy);
+    };
+
+    function startRun(title, kind) {
+      steps.querySelector(".empty")?.remove();
+      const run = document.createElement("div");
+      run.className = "run";
+      run.innerHTML = `<div class="title"></div>`;
+      run.querySelector(".title").textContent = title;
+      steps.appendChild(run);
+      // The run this one replaces shows its remaining cards at once.
+      const flush = (r) => { while (r && r.shown < r.events.length) showEvent(r, r.events[r.shown++]); };
+      flush(current);
+      const record = {
+        kind, events: [], shown: 0, playing: false,
+        // Later events still arriving from the server go to whichever copy is on screen.
+        onReplay(copy) { flush(this); record.live = copy; },
+        push(event) {
+          record.events.push(event);
+          const target = record.live || record;
+          if (target === current) play(target);
+          else { showEvent(record, event); record.shown = record.events.length; }
+        },
+        step(name, html, ms, cls = "") {
+          if (this.replaying) return;
+          const el = document.createElement("div");
+          el.className = "step " + cls;
+          el.innerHTML = `<div class="head"><span></span><span class="ms">${ms === undefined ? "" : esc(ms) + " ms"}</span></div><div class="body">${html}</div>`;
+          el.querySelector(".head span").textContent = name;
+          run.appendChild(el);
+          steps.scrollTop = steps.scrollHeight;
+        },
+      };
+      showInDiagram(record);
+      return record;
+    }
+
+    // One card per event from the server.
+    function showEvent(run, e) {
+      if (e.step === "read") {
+        run.step("1 · Read the file", `${e.pages ? plural(e.pages, "page") + ", " : ""}${plural(e.words, "word")} of text extracted.`, e.ms);
+      } else if (e.step === "chunk") {
+        const more = e.count - e.previews.length;
+        run.step("2 · Split into chunks", `${plural(e.count, "chunk")} of up to ${esc(e.chunk_words)} words, overlapping by ${esc(e.overlap_words)}.`
+          + fold("See the chunks", items(e.previews, (c, i) => `<b>Chunk ${i + 1}</b>${c.page ? " · page " + esc(c.page) : ""} · ${esc(c.words)} words<br>${esc(c.text)}`)
+          + (more > 0 ? `<div>…and ${more} more.</div>` : "")), e.ms);
+      } else if (e.step === "embed") {
+        run.step("3 · Create embeddings", `Each chunk became a list of ${esc(e.dims)} numbers that captures its meaning.<br>Model: <code>${esc(e.model)}</code>`
+          + fold("See the start of chunk 1's vector", `<code>[${esc(e.sample.join(", "))}, …]</code>`), e.ms);
+      } else if (e.step === "save") {
+        run.step("4 · Save", `${plural(e.count, "chunk")} stored in SQLite for meaning search and keyword search.`, e.ms);
+      } else if (e.step === "think") {
+        run.step(`Model call ${e.number}`, e.tools_allowed
+          ? "The model reads the conversation and decides: use a tool, or answer."
+          : "Tool limit reached, so the model has to answer now.");
+      } else if (e.step === "decision") {
+        run.step("Model decided", e.tools.length
+          ? `Use ${e.tools.map((t) => `<code>${esc(t)}</code>`).join(", ")}.`
+          : "It has enough to write the answer.", e.ms);
+      } else if (e.step === "tool") {
+        const args = e.arguments.query ? ` for <code>"${esc(e.arguments.query)}"</code>` : "";
+        run.step("Tool call", `<code>${esc(e.name)}</code>${args}`);
+      } else if (e.step === "documents") {
+        run.step("Documents listed", items(e.documents, (d) => `<b>${esc(d.name)}</b> · ${plural(d.chunks, "chunk")}`));
+      } else if (e.step === "search") {
+        const ranked = (list, label) => fold(`${label} (top ${list.length})`, list.length
+          ? items(list, (r, i) => `<b>${i + 1}. ${esc(r.source_id)}</b> · ${place(r)} · score ${esc(r.score)}`)
+          : "<div>Nothing matched.</div>");
+        const rank = (n) => (n ? "#" + n : "not found");
+        run.step("Hybrid search", ranked(e.meaning, "Meaning search: cosine similarity") + ranked(e.keyword, "Keyword search: BM25")
+          + `<div><br>${e.results.length ? "Merged by rank (RRF). Passages sent to the model:" : "No passage was relevant enough."}</div>`
+          + items(e.results, (r) => `<b>${esc(r.source_id)}</b> · ${place(r)}<br>meaning ${rank(r.meaning_rank)} · keyword ${rank(r.keyword_rank)} · similarity ${esc(r.similarity)}`
+          + fold("Text", esc(r.preview))), e.ms);
+      } else if (e.step === "failed") {
+        run.step("Failed", esc(e.message), undefined, "failed");
+      } else if (e.step === "citations") {
+        run.step("Check citations", `${plural(e.retrieved, "passage")} retrieved, ${e.kept.length} cited${e.kept.length ? ": " + esc(e.kept.join(", ")) : ""}.`
+          + (e.dropped.length ? `<br>Removed because never retrieved: ${esc(e.dropped.join(", "))}` : ""));
+      }
+    }
+
+    // Read a response of one JSON event per line. Returns the final result, or throws with a message to show.
+    async function follow(res, onEvent) {
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(typeof data.detail === "string" ? data.detail : "Something went wrong.");
+      }
+      const reader = res.body.getReader(), decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value, { stream: !done });
+        const lines = buffer.split("\n");
+        buffer = lines.pop();
+        for (const line of lines.filter(Boolean)) {
+          const event = JSON.parse(line);
+          if (event.step === "done") return event.result;
+          if (event.step === "error") throw new Error(event.detail);
+          onEvent(event);
+        }
+        if (done) throw new Error("The connection closed before the answer arrived.");
+      }
+    }
+
+    // fetch and stream failures are TypeErrors; anything else carries a message from the server.
+    const messageOf = (err) => (err instanceof TypeError ? "Could not reach the server." : err.message);
+
     $("file").addEventListener("change", async (e) => {
       const file = e.target.files[0];
       if (!file) return;
       $("upload-status").textContent = `Processing ${file.name}…`;
       const form = new FormData();
       form.append("file", file);
+      const run = startRun(`Upload: ${file.name}`, "upload");
       try {
-        const res = await fetch("/api/documents", { method: "POST", body: form });
-        const data = await res.json();
-        $("upload-status").textContent = res.ok ? `Added ${data.name} (${data.chunks} chunks).` : data.detail;
+        const res = await fetch("/api/documents/stream", { method: "POST", body: form });
+        const doc = await follow(res, run.push);
+        $("upload-status").textContent = `Added ${doc.name} (${doc.chunks} chunks).`;
         loadDocs();
-      } catch { $("upload-status").textContent = "Upload failed."; }
+      } catch (err) {
+        $("upload-status").textContent = messageOf(err);
+        run.push({ step: "failed", message: messageOf(err) });
+      }
       e.target.value = "";
     });
 
@@ -239,21 +584,19 @@
       add("user", question);
       input.value = "";
       askBtn.disabled = true;
-      const thinking = showStatus([
-        ["🤔", "Akram is reading your question"],
-        ["🔎", "Akram is searching your documents"],
-        ["📑", "Akram is reading the passages"],
-        ["🔗", "Akram is checking the citations"],
-        ["✍️", "Akram is writing the answer"],
-      ]);
+      const thinking = showStatus("🤔", "Akram is reading your question");
+      const run = startRun(`Question: ${question}`, "ask");
       try {
-        const res = await fetch("/api/ask", {
+        const res = await fetch("/api/ask/stream", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ question, history: history.slice(-20) }),
         });
-        const data = await res.json();
+        const data = await follow(res, (event) => {
+          run.push(event);
+          if (event.step === "tool") thinking.set("🔎", "Akram is searching your documents");
+          if (event.step === "search") thinking.set("📑", "Akram is reading the passages");
+        });
         thinking.remove();
-        if (!res.ok) { add("error", typeof data.detail === "string" ? data.detail : "Something went wrong."); return; }
 
         const numbers = {};
         data.citations.forEach((c, i) => (numbers[c.source_id] = i + 1));
@@ -284,10 +627,12 @@
         const searches = data.tool_calls.filter((t) => t.name === "search_documents").map((t) => `"${t.arguments.query}"`);
         trace.textContent = `${searches.length ? "searched " + searches.join(", ") + " · " : ""}${data.latency_ms} ms`;
         bubble.appendChild(trace);
+        log.scrollTop = log.scrollHeight;
         history.push({ role: "user", content: question }, { role: "assistant", content: data.answer });
-      } catch {
+      } catch (err) {
         thinking.remove();
-        add("error", "Could not reach the server.");
+        add("error", messageOf(err));
+        run.push({ step: "failed", message: messageOf(err) });
       } finally {
         askBtn.disabled = false;
         input.focus();

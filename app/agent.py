@@ -20,6 +20,7 @@ from groq import Groq
 
 from app.config import Settings
 from app.store import DocumentStore, SearchHit
+from app.trace import Emit, elapsed_ms
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +112,8 @@ class DocumentResearchAgent:
         self.max_steps = max_steps
         self.top_k = top_k
 
-    def ask(self, question: str, history: list[dict] | None = None, visitor: str | None = None) -> AgentReply:
+    def ask(self, question: str, history: list[dict] | None = None, visitor: str | None = None,
+            emit: Emit | None = None) -> AgentReply:
         messages = [{"role": "system", "content": SYSTEM_PROMPT}, *(history or []),
                     {"role": "user", "content": question}]
         reply = AgentReply(answer="")
@@ -124,6 +126,8 @@ class DocumentResearchAgent:
             # On the last step, send no tools at all: some models still try to call
             # a tool when tool_choice="none", which the API rejects.
             tool_args = {} if final_step else {"tools": TOOL_SCHEMAS, "tool_choice": "auto"}
+            if emit:
+                emit({"step": "think", "number": step, "model": self.model, "tools_allowed": not final_step})
             start = time.perf_counter()
             response = self.client.chat.completions.create(
                 model=self.model, messages=messages, temperature=0.1,
@@ -133,10 +137,19 @@ class DocumentResearchAgent:
             logger.info("llm step=%d ms=%.0f tool_calls=%d", step,
                         (time.perf_counter() - start) * 1000, len(msg.tool_calls or []))
             reply.steps = step
+            if emit:
+                emit({"step": "decision", "number": step, "ms": elapsed_ms(start),
+                      "tools": [tc.function.name for tc in msg.tool_calls or []]})
 
             if not msg.tool_calls:
                 reply.answer = normalize_citations((msg.content or "").strip())
                 reply.citations = self._collect_citations(reply.answer, retrieved)
+                if emit:
+                    kept = [c.source_id for c in reply.citations]
+                    mentioned = [f"S{i}" for group in CITATION_GROUP.findall(reply.answer)
+                                 for i in CITATION_PATTERN.findall(group)]
+                    emit({"step": "citations", "kept": kept, "retrieved": len(retrieved),
+                          "dropped": [s for s in dict.fromkeys(mentioned) if s not in kept]})
                 return reply
 
             messages.append({
@@ -147,14 +160,14 @@ class DocumentResearchAgent:
                                for tc in msg.tool_calls],
             })
             for tc in msg.tool_calls:
-                args, result = self._run_tool(tc.function.name, tc.function.arguments, retrieved, visitor)
+                args, result = self._run_tool(tc.function.name, tc.function.arguments, retrieved, visitor, emit)
                 reply.tool_calls.append({"name": tc.function.name, "arguments": args})
                 messages.append({"role": "tool", "tool_call_id": tc.id, "content": json.dumps(result)})
 
         raise AgentStepLimitError(f"No answer after {self.max_steps} steps.")
 
     def _run_tool(self, name: str, raw_args: str, retrieved: dict[int, SearchHit],
-                  visitor: str | None = None) -> tuple[dict, dict]:
+                  visitor: str | None = None, emit: Emit | None = None) -> tuple[dict, dict]:
         try:
             args = json.loads(raw_args or "{}")
         except json.JSONDecodeError:
@@ -162,16 +175,22 @@ class DocumentResearchAgent:
         if not isinstance(args, dict):
             return {}, {"error": "Arguments must be a JSON object."}
 
+        if emit:
+            emit({"step": "tool", "name": name, "arguments": args})
+
         if name == "list_documents":
-            return args, {"documents": [{"name": d["name"], "pages": d["pages"], "chunks": d["chunks"]}
-                                        for d in self.store.list_documents(visitor)]}
+            documents = [{"name": d["name"], "pages": d["pages"], "chunks": d["chunks"]}
+                         for d in self.store.list_documents(visitor)]
+            if emit:
+                emit({"step": "documents", "documents": documents})
+            return args, {"documents": documents}
 
         if name == "search_documents":
             query = args.get("query")
             if not isinstance(query, str) or not query.strip():
                 return args, {"error": "'query' must be a non-empty string."}
             start = time.perf_counter()
-            hits = self.store.search(query.strip(), top_k=self.top_k, visitor=visitor)
+            hits = self.store.search(query.strip(), top_k=self.top_k, visitor=visitor, emit=emit)
             logger.info("search query=%r hits=%d ms=%.1f", query, len(hits), (time.perf_counter() - start) * 1000)
             if not hits:
                 return args, {"passages": [], "note": "No relevant passages found. Try other keywords."}

@@ -31,6 +31,7 @@ class Model2VecEmbedder:
         from model2vec import StaticModel  # imported here so tests don't need the model
 
         start = time.perf_counter()
+        self.model_name = model_name
         self.model = StaticModel.from_pretrained(model_name)
         logger.info("embedding model=%s loaded in %.1fs", model_name, time.perf_counter() - start)
 

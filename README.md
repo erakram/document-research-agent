@@ -37,6 +37,10 @@ Answer with [S12] citations ─► keep only citations that were really retrieve
 
 **Missing information.** The prompt requires answers to come only from the documents. The agent has a step budget, and on the final step tools are switched off, so it must answer from what it found or say "I couldn't find this in the documents" instead of searching forever.
 
+### Watching it work
+
+The **How it works** panel shows each stage as it happens. For an upload: reading, chunking (with each chunk), embedding and saving. For a question: each model call, the tool it chose, what meaning search and keyword search found, how they were merged, and which citations survived the check. The server sends these as one JSON event per line from `POST /api/documents/stream` and `POST /api/ask/stream`.
+
 ## Engineering details
 
 - **Hybrid search** — embeddings + SQLite FTS5 (BM25), merged with RRF. User input is quoted, so it can't inject FTS5 query syntax.

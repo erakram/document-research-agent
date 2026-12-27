@@ -17,6 +17,7 @@ takes the visitor, so one visitor's uploads never reach another.
 import re
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ import numpy as np
 
 from app.embeddings import Embedder
 from app.ingest import Chunk
+from app.trace import Emit, elapsed_ms, preview
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS documents (
@@ -50,6 +52,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(text);
 
 RRF_K = 60  # standard RRF constant: dampens the advantage of the very top ranks
 CANDIDATES = 20  # how many results each method contributes before fusion
+TRACE_TOP = 5  # how many of each method's candidates the trace shows
 MIN_VECTOR_SCORE = 0.2  # below this, a chunk is only kept if it also matched keywords
 LEGACY_OWNER = "legacy"  # documents from before ownership; visitor ids are never this short
 
@@ -98,8 +101,14 @@ class DocumentStore:
     # --- Writing -----------------------------------------------------------
 
     def add_document(self, name: str, chunks: list[Chunk], pages: int | None = None,
-                     owner: str | None = None) -> dict:
+                     owner: str | None = None, emit: Emit | None = None) -> dict:
+        start = time.perf_counter()
         vectors = self.embedder.embed([c.text for c in chunks])
+        if emit:
+            emit({"step": "embed", "model": getattr(self.embedder, "model_name", type(self.embedder).__name__),
+                  "count": len(chunks), "dims": int(vectors.shape[1]) if len(chunks) else 0, "ms": elapsed_ms(start),
+                  "sample": [round(float(v), 3) for v in vectors[0][:8]] if len(chunks) else []})
+        start = time.perf_counter()
         created = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._lock, self._connect() as conn:
             doc_id = conn.execute(
@@ -111,6 +120,8 @@ class DocumentStore:
                     (doc_id, chunk.page, position, chunk.text, vector.astype(np.float32).tobytes())).lastrowid
                 conn.execute("INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)", (chunk_id, chunk.text))
             self._matrix_cache = None
+        if emit:
+            emit({"step": "save", "count": len(chunks), "ms": elapsed_ms(start)})
         return {"id": doc_id, "name": name, "pages": pages, "chunks": len(chunks), "created_at": created,
                 "sample": owner is None}
 
@@ -165,7 +176,9 @@ class DocumentStore:
             return {r["id"]: SearchHit(r["id"], r["document_id"], r["name"], r["page"], r["text"], 0.0, 0.0)
                     for r in rows}
 
-    def search(self, query: str, top_k: int = 5, visitor: str | None = None) -> list[SearchHit]:
+    def search(self, query: str, top_k: int = 5, visitor: str | None = None,
+               emit: Emit | None = None) -> list[SearchHit]:
+        start = time.perf_counter()
         vector_ranked = self._vector_search(query, visitor)
         keyword_ranked = self._keyword_search(query, visitor)
         vector_scores = dict(vector_ranked)
@@ -188,7 +201,31 @@ class DocumentStore:
             hit.score = round(fused[cid], 5)
             hit.vector_score = round(vector_scores.get(cid, self._similarity(query, cid)), 3)
             hits.append(hit)
+        if emit:
+            emit(self._describe_search(query, vector_ranked, keyword_ranked, hits, elapsed_ms(start)))
         return hits
+
+    def _describe_search(self, query: str, vector_ranked: list[tuple[int, float]],
+                         keyword_ranked: list[tuple[int, float]], hits: list[SearchHit], ms: float) -> dict:
+        """What each search method found and how the two were merged."""
+        shown = [cid for cid, _ in vector_ranked[:TRACE_TOP] + keyword_ranked[:TRACE_TOP]]
+        chunks = self.get_chunks(list(dict.fromkeys(shown)))
+
+        def where(hit: SearchHit) -> dict:
+            return {"source_id": f"S{hit.chunk_id}", "document": hit.document, "page": hit.page}
+
+        def top(ranking: list[tuple[int, float]]) -> list[dict]:
+            return [{**where(chunks[cid]), "score": round(score, 3)} for cid, score in ranking[:TRACE_TOP]]
+
+        vector_rank = {cid: rank for rank, (cid, _) in enumerate(vector_ranked, start=1)}
+        keyword_rank = {cid: rank for rank, (cid, _) in enumerate(keyword_ranked, start=1)}
+        return {
+            "step": "search", "query": query, "ms": ms,
+            "meaning": top(vector_ranked), "keyword": top(keyword_ranked),
+            "results": [{**where(h), "fused": h.score, "similarity": h.vector_score,
+                         "meaning_rank": vector_rank.get(h.chunk_id), "keyword_rank": keyword_rank.get(h.chunk_id),
+                         "preview": preview(h.text)} for h in hits],
+        }
 
     def _load_matrix(self) -> tuple[np.ndarray, np.ndarray, list[str | None]]:
         """All chunk vectors as one matrix with their owners, cached until documents change."""
