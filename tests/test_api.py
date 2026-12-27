@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 
 import groq
@@ -5,17 +6,17 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.agent import AgentReply, Citation
+from app.agent import AgentReply, Citation, DocumentResearchAgent
 from app.main import RateLimiter, app
 from app.store import DocumentStore
-from tests.conftest import FakeEmbedder
+from tests.conftest import FakeEmbedder, FakeGroq, llm_message, tool_call
 
 
 class StubAgent:
     def __init__(self, reply=None, error=None):
         self.reply, self.error = reply, error
 
-    def ask(self, question, history, visitor=None):
+    def ask(self, question, history, visitor=None, emit=None):
         self.visitor = visitor
         if self.error:
             raise self.error
@@ -182,3 +183,48 @@ def test_total_limit_applies_across_visitors(client):
 def test_rate_limit_window_expires():
     limiter = RateLimiter(per_key=1, total=10, window=0)
     assert limiter.allow("a") and limiter.allow("a")
+
+
+def events(response):
+    return [json.loads(line) for line in response.text.splitlines()]
+
+
+def test_upload_stream_reports_each_stage(client):
+    res = client.post("/api/documents/stream", files={"file": ("notes.txt", b"Parking is free on Fridays.")})
+    assert res.headers["content-type"].startswith("application/x-ndjson")
+    steps = events(res)
+    assert [e["step"] for e in steps] == ["read", "chunk", "embed", "save", "done"]
+    assert steps[0]["words"] == 5 and steps[1]["previews"][0]["text"] == "Parking is free on Fridays."
+    assert steps[2]["dims"] == FakeEmbedder.dims
+    assert steps[-1]["result"]["name"] == "notes.txt"
+
+
+def test_upload_stream_errors(client):
+    bad = events(client.post("/api/documents/stream", files={"file": ("malware.exe", b"MZ")}))
+    assert bad[-1]["step"] == "error" and bad[-1]["status"] == 400
+    # limits are checked before the stream starts, so they stay ordinary HTTP errors
+    assert client.post("/api/documents/stream", files={"file": ("big.txt", b"x " * 10_000)}).status_code == 413
+
+
+def test_ask_stream_shows_tool_calls_and_search(client):
+    llm = FakeGroq([
+        llm_message(tool_calls=[tool_call("c1", "search_documents", {"query": "meal allowance travel"})]),
+        llm_message("Covered [S9999]."),
+    ])
+    client.app.state.agent = DocumentResearchAgent(llm, client.app.state.store, "test-model")
+    steps = events(client.post("/api/ask/stream", json={"question": "Meals?"}))
+    assert [e["step"] for e in steps] == ["think", "decision", "tool", "search", "think", "decision",
+                                          "citations", "done"]
+    search = steps[3]
+    assert search["query"] == "meal allowance travel" and search["meaning"] and search["keyword"]
+    assert search["results"][0]["keyword_rank"] >= 1
+    assert steps[-2]["dropped"] == ["S9999"]
+    assert steps[-1]["result"]["answer"] == "Covered [S9999]."
+
+
+def test_ask_stream_errors(client):
+    assert client.post("/api/ask/stream", json={"question": "hi"}).status_code == 503  # no API key
+    response = httpx.Response(429, request=httpx.Request("POST", "https://api.groq.com"))
+    client.app.state.agent = StubAgent(error=groq.RateLimitError("slow down", response=response, body=None))
+    last = events(client.post("/api/ask/stream", json={"question": "hi"}))[-1]
+    assert last["step"] == "error" and last["status"] == 429

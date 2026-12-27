@@ -11,6 +11,8 @@ from pathlib import Path
 from pypdf import PdfReader
 
 SUPPORTED_TYPES = {".pdf", ".txt", ".md"}
+CHUNK_WORDS = 150
+OVERLAP_WORDS = 30
 
 
 class IngestError(ValueError):
@@ -52,7 +54,7 @@ def extract_pages(filename: str, data: bytes) -> list[Page]:
     return pages
 
 
-def chunk_pages(pages: list[Page], chunk_words: int = 150, overlap_words: int = 30) -> list[Chunk]:
+def chunk_pages(pages: list[Page], chunk_words: int = CHUNK_WORDS, overlap_words: int = OVERLAP_WORDS) -> list[Chunk]:
     """Split each page into windows of ~chunk_words words, overlapping by overlap_words."""
     if not 0 <= overlap_words < chunk_words:
         raise ValueError("overlap_words must be smaller than chunk_words")

@@ -1,13 +1,16 @@
 """FastAPI app: upload/list/delete documents, ask questions, and serve the web page."""
 
 import asyncio
+import json
 import logging
+import queue
 import re
 import secrets
 import threading
 import time
 import uuid
 from collections import defaultdict, deque
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -15,14 +18,15 @@ from typing import Literal
 import groq
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.agent import AgentStepLimitError, build_agent
 from app.config import PROJECT_ROOT, Settings
 from app.embeddings import Model2VecEmbedder
-from app.ingest import SUPPORTED_TYPES, IngestError, chunk_pages, extract_pages
+from app.ingest import CHUNK_WORDS, OVERLAP_WORDS, SUPPORTED_TYPES, IngestError, chunk_pages, extract_pages
 from app.store import DocumentStore
+from app.trace import Emit, elapsed_ms, preview
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("app")
@@ -35,6 +39,7 @@ VISITOR_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{32,64}")
 VISITOR_COOKIE_MAX_AGE = 24 * 60 * 60  # seconds
 PURGE_INTERVAL = 5 * 60  # seconds between sweeps for expired uploads
 SHARED = "all-visitors"  # rate limit key for the totals across all visitors
+MAX_CHUNK_PREVIEWS = 30  # how many chunks the trace shows for one upload
 
 
 class RateLimiter:
@@ -62,10 +67,46 @@ class RateLimiter:
             return True
 
 
-def ingest_file(store: DocumentStore, filename: str, data: bytes, owner: str | None = None) -> dict:
+def ingest_file(store: DocumentStore, filename: str, data: bytes, owner: str | None = None,
+                emit: Emit | None = None) -> dict:
+    start = time.perf_counter()
     pages = extract_pages(filename, data)
     page_count = pages[-1].number if pages[0].number is not None else None
-    return store.add_document(filename, chunk_pages(pages), pages=page_count, owner=owner)
+    if emit:
+        emit({"step": "read", "filename": filename, "bytes": len(data), "pages": page_count,
+              "words": sum(len(p.text.split()) for p in pages), "ms": elapsed_ms(start)})
+    start = time.perf_counter()
+    chunks = chunk_pages(pages)
+    if emit:
+        emit({"step": "chunk", "count": len(chunks), "chunk_words": CHUNK_WORDS, "overlap_words": OVERLAP_WORDS,
+              "ms": elapsed_ms(start),
+              "previews": [{"page": c.page, "words": len(c.text.split()), "text": preview(c.text)}
+                           for c in chunks[:MAX_CHUNK_PREVIEWS]]})
+    return store.add_document(filename, chunks, pages=page_count, owner=owner, emit=emit)
+
+
+def stream_events(work: Callable[[Emit], dict], describe_error: Callable[[Exception], tuple[int, str]]) -> StreamingResponse:
+    """Run `work` in a thread and send each event it emits as one JSON line, as it happens.
+    The last line is either {"step": "done", "result": ...} or {"step": "error", ...}."""
+    events: queue.Queue[dict | None] = queue.Queue()
+
+    def run() -> None:
+        try:
+            events.put({"step": "done", "result": work(events.put)})
+        except Exception as e:
+            status, detail = describe_error(e)
+            events.put({"step": "error", "status": status, "detail": detail})
+        finally:
+            events.put(None)
+
+    def lines():
+        threading.Thread(target=run, daemon=True).start()
+        while (event := events.get()) is not None:
+            yield json.dumps(event) + "\n"
+
+    # X-Accel-Buffering stops reverse proxies from holding the lines back until the end.
+    return StreamingResponse(lines(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 async def purge_expired_uploads(store: DocumentStore, ttl_minutes: float) -> None:
@@ -158,8 +199,8 @@ def list_documents(request: Request) -> list[dict]:
     return request.app.state.store.list_documents(request.state.visitor)
 
 
-@app.post("/api/documents", status_code=201)
-async def upload_document(file: UploadFile, request: Request) -> dict:
+async def accept_upload(file: UploadFile, request: Request) -> tuple[str, bytes]:
+    """Apply the upload limits and return the file's safe name and contents."""
     settings, store, visitor = request.app.state.settings, request.app.state.store, request.state.visitor
     if store.count_uploads(visitor) >= settings.max_docs_per_visitor:
         raise HTTPException(409, f"You can keep up to {settings.max_docs_per_visitor} documents. Delete one first.")
@@ -170,11 +211,31 @@ async def upload_document(file: UploadFile, request: Request) -> dict:
     if len(data) > max_bytes:
         raise HTTPException(413, f"File is larger than {settings.max_upload_mb:g} MB.")
     filename = Path(file.filename or "upload.txt").name  # drop any path the client sent
+    return filename, data
+
+
+@app.post("/api/documents", status_code=201)
+async def upload_document(file: UploadFile, request: Request) -> dict:
+    filename, data = await accept_upload(file, request)
     try:
         # Parsing and embedding are CPU work, so keep them off the event loop.
-        return await run_in_threadpool(ingest_file, store, filename, data, visitor)
+        return await run_in_threadpool(ingest_file, request.app.state.store, filename, data, request.state.visitor)
     except IngestError as e:
         raise HTTPException(400, str(e))
+
+
+@app.post("/api/documents/stream")
+async def upload_document_stream(file: UploadFile, request: Request) -> StreamingResponse:
+    filename, data = await accept_upload(file, request)
+    store, visitor = request.app.state.store, request.state.visitor
+
+    def describe_error(e: Exception) -> tuple[int, str]:
+        if isinstance(e, IngestError):
+            return 400, str(e)
+        logger.error("upload failed", exc_info=e)
+        return 500, "Upload failed."
+
+    return stream_events(lambda emit: ingest_file(store, filename, data, visitor, emit), describe_error)
 
 
 @app.delete("/api/documents/{document_id}", status_code=204)
@@ -183,8 +244,8 @@ def delete_document(document_id: int, request: Request) -> None:
         raise HTTPException(404, "Document not found.")
 
 
-@app.post("/api/ask", response_model=AskResponse)
-async def ask(body: AskRequest, request: Request) -> AskResponse:
+def check_can_ask(request: Request):
+    """Return the agent, or raise if this visitor can't ask a question right now."""
     agent = request.app.state.agent
     if agent is None:
         raise HTTPException(503, "The server has no GROQ_API_KEY configured.")
@@ -192,32 +253,55 @@ async def ask(body: AskRequest, request: Request) -> AskResponse:
         raise HTTPException(400, "Upload a document first.")
     if not request.app.state.question_limiter.allow(request.state.visitor):
         raise HTTPException(429, "Question limit reached for this demo. Please try again later.")
+    return agent
 
-    start = time.perf_counter()
-    try:
-        reply = await run_in_threadpool(agent.ask, body.question, [t.model_dump() for t in body.history],
-                                        request.state.visitor)
-    except groq.RateLimitError:
-        raise HTTPException(429, "The AI service is busy. Please try again in a minute.")
-    except groq.APITimeoutError:
-        raise HTTPException(504, "The AI service took too long to respond. Please try again.")
-    except groq.APIConnectionError:
-        raise HTTPException(503, "Could not reach the AI service. Please try again.")
-    except groq.AuthenticationError:
+
+def agent_error(e: Exception) -> tuple[int, str]:
+    """The HTTP status and safe message for a failed question."""
+    # APITimeoutError is a kind of APIConnectionError, so it is checked first.
+    if isinstance(e, groq.RateLimitError):
+        return 429, "The AI service is busy. Please try again in a minute."
+    if isinstance(e, groq.APITimeoutError):
+        return 504, "The AI service took too long to respond. Please try again."
+    if isinstance(e, groq.APIConnectionError):
+        return 503, "Could not reach the AI service. Please try again."
+    if isinstance(e, groq.AuthenticationError):
         logger.error("Groq rejected the API key.")
-        raise HTTPException(503, "The server's AI credentials are invalid.")
-    except AgentStepLimitError:
-        raise HTTPException(502, "I couldn't work that out. Try rephrasing your question.")
-    except groq.APIStatusError as e:
+        return 503, "The server's AI credentials are invalid."
+    if isinstance(e, AgentStepLimitError):
+        return 502, "I couldn't work that out. Try rephrasing your question."
+    if isinstance(e, groq.APIStatusError):
         logger.error("Groq error status=%s: %s", e.status_code, e.message)
-        raise HTTPException(502, "The AI service returned an error. Please try again.")
+        return 502, "The AI service returned an error. Please try again."
+    logger.error("question failed", exc_info=e)
+    return 500, "Something went wrong."
 
+
+def answer_question(agent, body: AskRequest, visitor: str, emit: Emit | None = None) -> AskResponse:
+    start = time.perf_counter()
+    extra = {"emit": emit} if emit else {}
+    reply = agent.ask(body.question, [t.model_dump() for t in body.history], visitor, **extra)
     return AskResponse(
         answer=reply.answer,
         citations=[CitationOut(**vars(c)) for c in reply.citations],
         tool_calls=reply.tool_calls,
         latency_ms=round((time.perf_counter() - start) * 1000),
     )
+
+
+@app.post("/api/ask", response_model=AskResponse)
+async def ask(body: AskRequest, request: Request) -> AskResponse:
+    agent = check_can_ask(request)
+    try:
+        return await run_in_threadpool(answer_question, agent, body, request.state.visitor)
+    except (groq.APIError, AgentStepLimitError) as e:
+        raise HTTPException(*agent_error(e))
+
+
+@app.post("/api/ask/stream")
+def ask_stream(body: AskRequest, request: Request) -> StreamingResponse:
+    agent, visitor = check_can_ask(request), request.state.visitor
+    return stream_events(lambda emit: answer_question(agent, body, visitor, emit).model_dump(), agent_error)
 
 
 @app.get("/api/health")
